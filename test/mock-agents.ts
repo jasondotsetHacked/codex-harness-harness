@@ -60,7 +60,7 @@ export async function mockAgents(t: TestContext, toolFor?: (text: string) => Pic
       notify(session, "agent.session.turn.output_text.delta", { session_id: session.id,
         turn_id: turn.id, item_id: turn.id + "_assistant", delta: text });
       notify(session, "agent.session.turn.output_text.done", { session_id: session.id,
-        turn_id: turn.id, item_id: turn.id + "_assistant", text });
+        turn_id: turn.id, item_id: turn.id + "_assistant", content_index: 0, text });
     }
     notify(session, "agent.session.turn." + status, { session_id: session.id, turn_id: turn.id, turn });
   }
@@ -73,6 +73,18 @@ export async function mockAgents(t: TestContext, toolFor?: (text: string) => Pic
       content: [{ type: "input_text", text }] });
     if (!silent) notify(session, "agent.session.turn.created", { session_id: session.id, turn_id: turn.id, turn });
     if (text === "cancel this") return;
+    if (text === "disconnect after commentary") {
+      const progress = "Checking the available sources.";
+      const itemId = turn.id + "_commentary";
+      session.items.push({ id: itemId, turn_id: turn.id, type: "message", role: "assistant",
+        phase: "commentary", content: [{ type: "output_text", text: progress }] });
+      notify(session, "agent.session.turn.output_text.done", { session_id: session.id,
+        turn_id: turn.id, item_id: itemId, content_index: 0, text: progress });
+      for (const stream of session.streams) stream.end();
+      session.streams.clear();
+      finish(session);
+      return;
+    }
     if (text === "fail after subagent") {
       const subagent = { ...turn, id: turn.id + "_sub", subagent_id: "sub_1", status: "completed" };
       notify(session, "agent.session.turn.completed", { session_id: session.id, turn_id: subagent.id, turn: subagent });
