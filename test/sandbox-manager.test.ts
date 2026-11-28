@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSandboxConfig, type SandboxConfig } from "../src/config.js";
-import { FakeDocker } from "./fake-docker.js";
+import { FakeDocker, mockSandboxHost } from "./fake-docker.js";
 import { SandboxManager } from "../src/sandbox-manager.js";
 
 async function fixture(): Promise<{ config: SandboxConfig; cleanup: () => Promise<void> }> {
@@ -22,6 +22,7 @@ async function fixture(): Promise<{ config: SandboxConfig; cleanup: () => Promis
 }
 
 test("creates an isolated coder sandbox and cleans it up", async (t) => {
+  mockSandboxHost(t);
   const { config, cleanup } = await fixture();
   t.after(cleanup);
   const docker = new FakeDocker();
@@ -37,6 +38,7 @@ test("creates an isolated coder sandbox and cleans it up", async (t) => {
   }
   assert.equal(create[create.indexOf("--network") + 1], "none");
   assert.equal(create[create.indexOf("--cap-drop") + 1], "ALL");
+  assert.equal(create[create.indexOf("--user") + 1], "1000:1000");
   assert.match(create[create.indexOf("--mount") + 1], /target=\/workspace$/);
   assert.equal(await manager.exec(sandbox, ["node", "--version"]), "v22.0.0");
   assert.equal(await manager.status(sandbox), "running");
@@ -46,6 +48,7 @@ test("creates an isolated coder sandbox and cleans it up", async (t) => {
 });
 
 test("reviewer has a read-only bind mount", async (t) => {
+  mockSandboxHost(t);
   const { config, cleanup } = await fixture();
   t.after(cleanup);
   const docker = new FakeDocker();
@@ -56,6 +59,7 @@ test("reviewer has a read-only bind mount", async (t) => {
 });
 
 test("failed start removes the container and workspace", async (t) => {
+  mockSandboxHost(t);
   const { config, cleanup } = await fixture();
   t.after(cleanup);
   const docker = new FakeDocker();
@@ -66,6 +70,7 @@ test("failed start removes the container and workspace", async (t) => {
 });
 
 test("invalid Docker ID rolls back using the generated container name", async (t) => {
+  mockSandboxHost(t);
   const { config, cleanup } = await fixture();
   t.after(cleanup);
   const docker = new FakeDocker();
@@ -81,6 +86,17 @@ test("invalid Docker ID rolls back using the generated container name", async (t
   ]);
   assert.deepEqual(await readdir(config.workspaceRoot), [".chh-ownership"]);
   assert.deepEqual(await readdir(join(config.workspaceRoot, ".chh-ownership")), []);
+});
+
+test("sandbox creation rejects root before calling Docker", async (t) => {
+  mockSandboxHost(t, 0);
+  const { config, cleanup } = await fixture();
+  t.after(cleanup);
+  const docker = new FakeDocker();
+  const manager = new SandboxManager(config, docker);
+
+  await assert.rejects(manager.create("coder"), /non-root WSL2 Linux user/);
+  assert.deepEqual(docker.calls, []);
 });
 
 test("configuration rejects unrestricted networking", async (t) => {

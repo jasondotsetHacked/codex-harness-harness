@@ -21,6 +21,7 @@
     "command-center:v2": "node dist/src/v2/server.js",
     "command-worker:v2": "node dist/src/v2/worker.js",
     "command-owner:v2": "node dist/src/v2/cli.js owner",
+    "dev:v2": "npm run build && node console-v2/dev.mjs",
     "frontend:build": "npm --prefix console-v2 run build",
     "frontend:verify": "npm --prefix console-v2 run check",
     "demo:offline:v2": "npm run build && node --test dist/test/v2-runtime.test.js dist/test/v2-control.test.js",

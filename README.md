@@ -21,10 +21,13 @@ docker compose down
 
 The named volume preserves work across restarts. See the [operator guide](docs/v2-operator.md) for the complete offline demonstration, access management, backups, and the explicitly authorized live option.
 
+For local development with frontend hot reload, use `npm run dev:v2` after installing both sets of dependencies. See the [developer guide](docs/v2-developer.md) for setup.
+
 ## Verify offline
 
 ```sh
 npm ci --ignore-scripts
+npm test
 npm run demo:offline:v2
 npm run test:v2-compose
 npm run test:v2-services
@@ -33,7 +36,7 @@ npm run frontend:verify
 npm run frontend:build
 ```
 
-Use Node 24 for the V2 development workflow. Run the full repository test suite from a non-root Linux or WSL2 shell. The existing sandbox tests and commands require that environment. The offline and Compose demonstrations use local fixtures with zero paid calls.
+Use Node 24 for the V2 development workflow. Run `npm test` from Windows, Linux, or WSL2. The Docker CLI test uses a POSIX shell fixture and skips on Windows. The V1 sandbox commands and real sandbox integration tests require a non-root Linux or WSL2 shell. The offline and Compose demonstrations use local fixtures with zero paid calls.
 
 ## Guides
 

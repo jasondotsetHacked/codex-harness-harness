@@ -1,4 +1,16 @@
+import type { TestContext } from "node:test";
 import type { ContainerInspection, DockerRunner } from "../src/docker.js";
+
+export function mockSandboxHost(t: TestContext, uid = 1000): void {
+  for (const [method, id] of [["getuid", uid], ["getgid", 1000]] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(process, method);
+    Object.defineProperty(process, method, { configurable: true, value: () => id });
+    t.after(() => {
+      if (descriptor) Object.defineProperty(process, method, descriptor);
+      else Reflect.deleteProperty(process, method);
+    });
+  }
+}
 
 export class FakeDocker implements DockerRunner {
   calls: string[][] = [];

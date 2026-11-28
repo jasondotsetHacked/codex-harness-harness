@@ -50,19 +50,21 @@ function offlineShell(): Plugin {
   };
 }
 
+const apiOrigin = "http://127.0.0.1:" + (process.env.CHH_PORT ?? "4780");
+
 export default defineConfig({
   plugins: [svelte(), offlineShell()],
   server: {
     host: "127.0.0.1",
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:4780",
+        target: apiOrigin,
         changeOrigin: true,
         configure(proxy) {
           proxy.on("proxyReq", (outgoing, incoming) => {
             // Keep V2's origin check intact for dev requests and reject browser cross-origin mutations.
             if (incoming.headers.origin === "http://" + incoming.headers.host) {
-              outgoing.setHeader("origin", "http://127.0.0.1:4780");
+              outgoing.setHeader("origin", apiOrigin);
             }
           });
         }
