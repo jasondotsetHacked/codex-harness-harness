@@ -97,3 +97,31 @@ test("browser orchestrator streams, requests approval, and respects human, tool,
   assert.equal(center.view(owner).chatSession, new CommandCenter(state, "gpt-6.1-terra").view(owner).chatSession);
   assert.doesNotMatch(JSON.stringify(center.view(owner)), /first iteration|credentialHash/);
 });
+
+test("chat replaces a rejected session after restart and reconciles an ambiguous creation", { timeout: 15_000 }, async (t) => {
+  const fixture = await mockAgents(t);
+  const directory = await mkdtemp(join(tmpdir(), "chh-chat-recovery-"));
+  const state = new State(directory);
+  t.after(async () => { state.close(); await rm(directory, { recursive: true }); });
+  let center = new CommandCenter(state, "gpt-6.1-terra", fixture.api);
+  const { member: owner } = center.auth.owner();
+  await assert.rejects(center.chat(owner, "reject create", () => {}), /429/);
+  const rejected = center.view(owner).chatSession;
+  assert.ok(rejected);
+
+  center = new CommandCenter(state, "gpt-6.1-terra", fixture.api);
+  const retried = await center.chat(owner, "retry chat", () => {});
+  assert.equal(retried.status, "completed");
+  assert.notEqual(retried.sessionId, rejected);
+  assert.equal(center.view(owner).chatSession, retried.sessionId);
+
+  const { member: operator } = center.auth.invite("Operator", "operator", []);
+  await assert.rejects(center.chat(operator, "lost create", () => {}));
+  const unresolved = center.view(operator).chatSession;
+  assert.ok(unresolved);
+  await assert.rejects(center.chat(operator, "another message", () => {}), /creation is unresolved/);
+  const recovered = await center.session(operator, unresolved, "watch");
+  assert.ok("status" in recovered && recovered.status === "completed");
+  assert.equal(center.view(operator).chatSession, unresolved);
+  assert.equal(fixture.posted.filter((entry) => entry.path === "sessions").length, 3);
+});

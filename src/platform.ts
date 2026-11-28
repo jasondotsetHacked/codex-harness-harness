@@ -357,6 +357,12 @@ export class Platform {
     });
   }
 
+  sessionCreationRejected(id: string): boolean {
+    const session = this.getSession(id);
+    const operation = this.execution(session);
+    return !session.remoteId && operation.kind === "create" && operation.status === "rejected";
+  }
+
   async send(id: string, text: string, report = noReport, signal?: AbortSignal): Promise<Execution> {
     inputText(text);
     const api = this.remote();

@@ -146,6 +146,7 @@ export async function mockAgents(t: TestContext, toolFor?: (text: string) => Pic
       assert.ok(agents.has(params.agent_id));
       assert.equal(params.stream, true);
       posted.push({ path, payload: params });
+      if (params.input === "reject create") return sendJson(response, { error: { code: "rate_limit" } }, 429);
       const session: Session = { id: "sess_" + ++counter, status: "idle", agent: params.agent,
         metadata: params.metadata, required_actions: [], spend_control: { limit: params.spend_control.limit, consumed: 0 },
         streams: new Set(), turns: [], items: [] };

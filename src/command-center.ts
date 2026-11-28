@@ -192,8 +192,10 @@ export class CommandCenter {
         observer.report(notice);
       };
       const signal = AbortSignal.timeout(90_000);
-      return session ? await this.platform.send(session, text, observe, signal)
-        : await this.platform.createSession(this.orchestrator(), text, observe, signal);
+      if (session && !this.platform.sessionCreationRejected(session)) {
+        return await this.platform.send(session, text, observe, signal);
+      }
+      return await this.platform.createSession(this.orchestrator(), text, observe, signal);
     } finally {
       try { observer.save(); } finally { this.active.delete(member.id); }
     }
