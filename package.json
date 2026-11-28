@@ -17,7 +17,15 @@
     "demo:offline": "npm run build && node --test --test-name-pattern=research dist/test/platform.test.js",
     "demo:live": "npm run build && node dist/src/live-demo.js",
     "command-center": "npm run build && node dist/src/command-server.js",
-    "test:command-compose": "npm run build && node --test dist/test/command-compose.integration.js"
+    "test:command-compose": "npm run build && node --test dist/test/command-compose.integration.js",
+    "command-center:v2": "node dist/src/v2/server.js",
+    "command-worker:v2": "node dist/src/v2/worker.js",
+    "command-owner:v2": "node dist/src/v2/cli.js owner",
+    "frontend:build": "npm --prefix console-v2 run build",
+    "frontend:verify": "npm --prefix console-v2 run check",
+    "demo:offline:v2": "npm run build && node --test dist/test/v2-runtime.test.js dist/test/v2-control.test.js",
+    "test:v2-compose": "npm run build && node --test dist/test/v2-compose.integration.js",
+    "test:v2-services": "npm run build && node --test dist/test/v2-infra-docker.integration.js"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

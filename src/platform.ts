@@ -3,14 +3,14 @@ import OpenAI from "openai";
 import type {
   AgentCreateParams, AgentSession, AgentSessionEvent, AgentSessionInputParam, AgentSessionItem
 } from "openai/resources/beta/agents";
-import type { SessionUpdateParams } from "openai/resources/beta/agents/sessions/sessions";
+import type { SessionCreateParams, SessionUpdateParams } from "openai/resources/beta/agents/sessions/sessions";
 import type { Turn } from "openai/resources/beta/agents/sessions/turns/turns";
 import { State } from "./state.js";
 import { ToolRegistry, type ToolResult } from "./tool-registry.js";
 
 export type Environment = { type: "none" } | { type: "openai_hosted" } | { type: "self_hosted"; profile: string };
 type AgentSettings = NonNullable<SessionUpdateParams["agent"]>;
-type ModelSettings = Pick<AgentSettings, "reasoning" | "service_tier"> & { model: string };
+type ModelSettings = Pick<NonNullable<SessionCreateParams["agent"]>, "reasoning" | "service_tier"> & { model: string };
 
 export interface AgentDefinition {
   name: string;
@@ -153,6 +153,19 @@ export class Platform {
     return agent;
   }
 
+  ensureAgent(id: string, definition: AgentDefinition): Agent {
+    this.validate(definition);
+    return this.state.write(() => {
+      const previous = this.state.get<Agent>("agents", id);
+      const next: Agent = { ...previous, ...definition, id, status: "enabled", revision: previous?.revision ?? 1 };
+      if (previous && Object.entries(definition).every(([key, value]) =>
+        JSON.stringify(previous[key as keyof AgentDefinition]) === JSON.stringify(value))) return previous;
+      if (previous) next.revision++;
+      this.state.put("agents", id, next);
+      return next;
+    });
+  }
+
   configureAgent(id: string, changes: Partial<AgentDefinition>): Agent {
     return this.state.write(() => {
       const previous = this.getAgent(id);
@@ -207,6 +220,10 @@ export class Platform {
 
   listSessions(agentId?: string): Session[] {
     return this.state.list("sessions", agentId);
+  }
+
+  hasSession(id: string): boolean {
+    return this.state.get<Session>("sessions", id) !== undefined;
   }
 
   private getSession(id: string): Session {
@@ -301,16 +318,20 @@ export class Platform {
     return remote.id;
   }
 
-  async createSession(agentId: string, text: string, report = noReport, signal?: AbortSignal): Promise<Execution> {
+  async createSession(agentId: string, text: string, report = noReport, signal?: AbortSignal,
+    binding?: { id: string; beforeSubmit(): void }): Promise<Execution> {
     inputText(text);
     const api = this.remote();
     const original = this.admit(agentId);
     if (original.environment.type !== "none") throw new Error("This runtime supports sessions with environment none");
+    signal?.throwIfAborted();
     const remoteAgent = await this.publish(original);
+    signal?.throwIfAborted();
     const session = this.state.write(() => {
       const agent = this.admit(agentId);
       if (agent.revision !== original.revision) throw new Error("Agent configuration changed. Repeat session creation");
-      const id = randomUUID();
+      const id = binding?.id ?? randomUUID();
+      if (this.state.get("sessions", id)) throw new Error("The local session submission already exists");
       const operation = this.reserve("create", id, text, original.model);
       const reserved: Session = {
         id, agentId, operation: operation.id, environment: original.environment,
@@ -323,6 +344,12 @@ export class Platform {
     report({ type: "session.reserved", sessionId: session.id });
     const config = this.agentConfig(original);
     let stream: EventStream;
+    try {
+      binding?.beforeSubmit();
+    } catch (error) {
+      this.markSubmission(session, "rejected", error);
+      throw error;
+    }
     try {
       stream = await api.sessions.create({
         agent_id: remoteAgent,
@@ -698,7 +725,7 @@ export class Platform {
     };
   }
 
-  async configureSession(id: string, model: Partial<ModelSettings>, toolIds?: string[]) {
+  async configureSession(id: string, model: Pick<AgentSettings, "reasoning" | "service_tier" | "model">, toolIds?: string[]) {
     const api = this.remote();
     if (model.model !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(model.model)) {
       throw new Error("Invalid model ID");

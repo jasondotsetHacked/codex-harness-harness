@@ -1,6 +1,8 @@
-# Docker Command Center
+# Legacy Docker Command Center (V1)
 
-A Compose project is one workspace. It has its own local web app, SQLite volume, account tokens, network, and Unix socket to its tool worker. The worker has Docker network mode none. It receives only text explicitly supplied to its search handler. It has no access to SQLite, OpenAI credentials, host files, or a Docker daemon. The application container connects to the OpenAI Agents API for model execution. The browser listens on a loopback port on the host.
+The [Command Center V2 operator guide](v2-operator.md) covers the default deployment.
+
+A V1 Compose project is one workspace. It has its own local web app, SQLite volume, account tokens, network, and Unix socket to its tool worker. The worker has Docker network mode none. It receives only text explicitly supplied to its search handler. It has no access to SQLite, OpenAI credentials, host files, or a Docker daemon. The application container connects to the OpenAI Agents API for model execution. The browser listens on a loopback port on the host.
 
 ## Start the console
 
@@ -8,8 +10,8 @@ Use Docker Desktop in Linux container mode with Docker Compose. The example proj
 
 ~~~powershell
 $env:CHH_PUBLIC_PORT = '4780'
-docker compose -p research up --build -d --wait
-docker compose -p research exec -T command-center node dist/src/command-owner.js
+docker compose -f compose.v1.yaml -p research up --build -d --wait
+docker compose -f compose.v1.yaml -p research exec -T command-center node dist/src/command-owner.js
 ~~~
 
 Open [the Command Center](http://127.0.0.1:4780) and enter the owner token shown by the second command. This token grants full browser access to this workspace. Keep it private. The database stores its hash. To invalidate a lost token, run the same command with --rotate. The Docker operator can always reset access.
@@ -22,7 +24,7 @@ Use an existing authorized OpenAI API key file. Keep it outside the build contex
 
 ~~~powershell
 $env:CHH_OPENAI_KEY_FILE = 'C:\path\outside-the-repo\openai-api-key.txt'
-docker compose -p research -f compose.yaml -f compose.live.yaml up -d --wait
+docker compose -f compose.v1.yaml -f compose.v1.live.yaml -p research up -d --wait
 ~~~
 
 This restarts the command center with the key, retaining the workspace volume and owner token. Set CHH_MODEL before starting the workspace if your OpenAI project needs a different supported model. Sending chat or approving a worker run can use paid API capacity. Each new managed session has a 25 USD cent spend limit. Set separate project keys if you also want to separate provider access and billing across workspaces.
@@ -58,13 +60,13 @@ Use a different project name and host port for each instance:
 
 ~~~powershell
 $env:CHH_PUBLIC_PORT = '4781'
-docker compose -p development up -d --wait
-docker compose -p development exec -T command-center node dist/src/command-owner.js
+docker compose -f compose.v1.yaml -p development up -d --wait
+docker compose -f compose.v1.yaml -p development exec -T command-center node dist/src/command-owner.js
 ~~~
 
 Open [the second workspace](http://127.0.0.1:4781). Each token works with its issuing workspace. Use the right project name and port when recreating or restarting an instance. The Docker daemon and host are trusted across projects. Use a separate Docker host or VM if the workspaces are administered by mutually untrusted people. Separate project names create separate Compose resources. [Docker Compose project names](https://docs.docker.com/compose/how-tos/project-name/)
 
-Use docker compose -p research down to stop and remove its containers while retaining the database. Back up the named project volume while the command center is stopped. Store backups privately because they contain local conversations, source text and credential hashes. Restoring a volume restores its member token hashes and remote session references. The live key file is backed up or rotated separately. Removing Compose volumes explicitly deletes local workspace data. Remote sessions have their own lifecycle.
+Use docker compose -f compose.v1.yaml -p research down to stop and remove its containers while retaining the database. Back up the named project volume while the command center is stopped. Store backups privately because they contain local conversations, source text and credential hashes. Restoring a volume restores its member token hashes and remote session references. The live key file is backed up or rotated separately. Removing Compose volumes explicitly deletes local workspace data. Remote sessions have their own lifecycle.
 
 ## Scope of the first version
 

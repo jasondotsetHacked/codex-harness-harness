@@ -1,0 +1,57 @@
+x-container: &container
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  user: "1000:1000"
+  cpus: 1
+  mem_limit: 384m
+  pids_limit: 64
+
+services:
+  command-center:
+    <<: *container
+    build:
+      context: .
+      dockerfile: images/command-center.Dockerfile
+    environment:
+      CHH_PORT: "4780"
+      CHH_BIND: "0.0.0.0"
+      CHH_PUBLIC_PORT: "${CHH_PUBLIC_PORT:-4780}"
+      CHH_STATE_DIR: /var/lib/chh
+      CHH_MODEL: "${CHH_MODEL:-gpt-6.1-terra}"
+      CHH_WORKER_SOCKET: /var/run/chh/worker.sock
+    ports:
+      - "127.0.0.1:${CHH_PUBLIC_PORT:-4780}:4780"
+    volumes:
+      - workspace:/var/lib/chh
+      - tool-socket:/var/run/chh:ro
+    depends_on:
+      tool-worker:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "require('node:http').get('http://127.0.0.1:4780/healthz',{headers:{host:'127.0.0.1:'+process.env.CHH_PUBLIC_PORT}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+
+  tool-worker:
+    <<: *container
+    build:
+      context: .
+      dockerfile: images/command-center.Dockerfile
+    command: [node, dist/src/command-worker.js]
+    environment:
+      CHH_WORKER_SOCKET: /var/run/chh/worker.sock
+    network_mode: none
+    volumes:
+      - tool-socket:/var/run/chh
+    healthcheck:
+      test: [CMD, node, -e, "const s=require('node:net').connect(process.env.CHH_WORKER_SOCKET,()=>s.end());s.on('error',()=>process.exit(1))"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+volumes:
+  workspace:
+  tool-socket:

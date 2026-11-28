@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export type Collection = "settings" | "agents" | "sessions" | "operations" | "turns" | "tools" | "events" | "command";
+export type Collection = "settings" | "agents" | "sessions" | "operations" | "turns" | "tools" | "events" | "command" | "live-evidence";
 
 export class State {
   private db: DatabaseSync;

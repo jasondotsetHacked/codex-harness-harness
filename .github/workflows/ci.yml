@@ -12,10 +12,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            console-v2/package-lock.json
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: npm ci --prefix console-v2 --ignore-scripts
+      - run: npm run check --prefix console-v2
+      - run: npm run build --prefix console-v2
+      - run: npx playwright install --with-deps chromium
+        working-directory: console-v2
+      - run: npm run test:browser --prefix console-v2
       - run: npm run sandbox:setup
       - run: npm run test:docker
       - run: npm run test:command-compose
+      - run: node --test dist/test/v2-infra-docker.integration.js
+      - run: node --test dist/test/v2-compose.integration.js

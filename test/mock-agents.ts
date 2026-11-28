@@ -28,7 +28,8 @@ async function body(request: IncomingMessage) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-export async function mockAgents(t: TestContext, toolFor?: (text: string) => Pick<Call, "name" | "arguments"> | undefined) {
+export async function mockAgents(t: TestContext, toolFor?: (text: string) => Pick<Call, "name" | "arguments"> | undefined,
+  options: { answer?: string; dropFirstCreate?: boolean } = {}) {
   const sessions = new Map<string, Session>();
   const agents = new Map<string, Record<string, unknown>>();
   const posted: { path: string; key?: string; type?: string; payload?: unknown }[] = [];
@@ -54,7 +55,7 @@ export async function mockAgents(t: TestContext, toolFor?: (text: string) => Pic
     session.status = "idle";
     session.required_actions = [];
     if (status === "completed") {
-      const text = "Research answer from the offline fixture.";
+      const text = options.answer ?? "Research answer from the offline fixture.";
       session.items.push({ id: turn.id + "_assistant", turn_id: turn.id, type: "message", role: "assistant",
         phase: "final_answer", content: [{ type: "output_text", text }] });
       notify(session, "agent.session.turn.output_text.delta", { session_id: session.id,
@@ -151,7 +152,7 @@ export async function mockAgents(t: TestContext, toolFor?: (text: string) => Pic
         metadata: params.metadata, required_actions: [], spend_control: { limit: params.spend_control.limit, consumed: 0 },
         streams: new Set(), turns: [], items: [] };
       sessions.set(session.id, session);
-      if (params.input === "lost create") {
+      if (params.input === "lost create" || options.dropFirstCreate && sessions.size === 1) {
         begin(session, params.input, true);
         response.destroy();
         return;

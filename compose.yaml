@@ -7,51 +7,54 @@ x-container: &container
   cpus: 1
   mem_limit: 384m
   pids_limit: 64
+  restart: unless-stopped
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options:
+      max-size: "5m"
+      max-file: "3"
+
+x-image: &image
+  context: .
+  dockerfile: images/command-center-v2.Dockerfile
 
 services:
   command-center:
     <<: *container
-    build:
-      context: .
-      dockerfile: images/command-center.Dockerfile
+    build: *image
     environment:
       CHH_PORT: "4780"
       CHH_BIND: "0.0.0.0"
       CHH_PUBLIC_PORT: "${CHH_PUBLIC_PORT:-4780}"
       CHH_STATE_DIR: /var/lib/chh
-      CHH_MODEL: "${CHH_MODEL:-gpt-6.1-terra}"
-      CHH_WORKER_SOCKET: /var/run/chh/worker.sock
     ports:
       - "127.0.0.1:${CHH_PUBLIC_PORT:-4780}:4780"
     volumes:
-      - workspace:/var/lib/chh
-      - tool-socket:/var/run/chh:ro
-    depends_on:
-      tool-worker:
-        condition: service_healthy
+      - workspace-v2:/var/lib/chh
     healthcheck:
       test: [CMD, node, -e, "require('node:http').get('http://127.0.0.1:4780/healthz',{headers:{host:'127.0.0.1:'+process.env.CHH_PUBLIC_PORT}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
       interval: 5s
       timeout: 3s
       retries: 8
 
-  tool-worker:
+  execution-worker:
     <<: *container
     build:
-      context: .
-      dockerfile: images/command-center.Dockerfile
-    command: [node, dist/src/command-worker.js]
+      <<: *image
+      target: worker
     environment:
-      CHH_WORKER_SOCKET: /var/run/chh/worker.sock
+      CHH_STATE_DIR: /var/lib/chh
+      CHH_FIXTURE_DELAY_MS: "${CHH_FIXTURE_DELAY_MS:-300}"
+      CHH_WORKER_CONCURRENCY: "${CHH_WORKER_CONCURRENCY:-2}"
     network_mode: none
     volumes:
-      - tool-socket:/var/run/chh
+      - workspace-v2:/var/lib/chh
     healthcheck:
-      test: [CMD, node, -e, "const s=require('node:net').connect(process.env.CHH_WORKER_SOCKET,()=>s.end());s.on('error',()=>process.exit(1))"]
-      interval: 3s
-      timeout: 2s
-      retries: 10
+      test: [CMD, node, dist/src/v2/worker.js, --health]
+      interval: 5s
+      timeout: 3s
+      retries: 8
 
 volumes:
-  workspace:
-  tool-socket:
+  workspace-v2:

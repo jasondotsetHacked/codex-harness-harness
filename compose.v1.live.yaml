@@ -1,0 +1,9 @@
+services:
+  command-center:
+    environment:
+      CHH_OPENAI_KEY_FILE: /run/secrets/openai_api_key
+    secrets:
+      - openai_api_key
+secrets:
+  openai_api_key:
+    file: "${CHH_OPENAI_KEY_FILE:?Set CHH_OPENAI_KEY_FILE to an existing private key file}"

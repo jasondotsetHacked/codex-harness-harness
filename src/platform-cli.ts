@@ -136,10 +136,10 @@ export async function platformCommand(args: string[]): Promise<boolean> {
   }
 }
 
-function modelSettings(values: { model?: string; effort?: string; tier?: string }): Partial<AgentDefinition["model"]> {
+function modelSettings(values: { model?: string; effort?: string; tier?: string }): Parameters<Platform["configureSession"]>[1] {
   type Effort = NonNullable<AgentDefinition["model"]["reasoning"]>["effort"];
   type Tier = AgentDefinition["model"]["service_tier"];
-  const result: Partial<AgentDefinition["model"]> = {};
+  const result: Parameters<Platform["configureSession"]>[1] = {};
   if (values.model) result.model = values.model;
   if (values.effort) {
     if (!["none", "minimal", "low", "medium", "high", "xhigh", "max", "default"].includes(values.effort)) {

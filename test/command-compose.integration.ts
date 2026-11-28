@@ -28,7 +28,7 @@ test("two Compose workspaces isolate credentials, state, network and tool worker
   while (secondPort === firstPort) secondPort = await port();
   const project = (suffix: string, httpPort: number) => {
     const id = name + suffix;
-    const compose = (...args: string[]) => docker(["compose", "-f", "compose.yaml", "-p", id, ...args],
+    const compose = (...args: string[]) => docker(["compose", "-f", "compose.v1.yaml", "-p", id, ...args],
       { ...process.env, CHH_PUBLIC_PORT: String(httpPort) });
     const http = (path: string, token?: string, body?: unknown) => fetch("http://127.0.0.1:" + httpPort + path, {
       method: body ? "POST" : "GET",
