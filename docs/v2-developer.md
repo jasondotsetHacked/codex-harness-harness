@@ -1,27 +1,32 @@
 # CHH V2 developer guide
 
-Use Node 24 and Docker Compose. Start from the repository root.
+Use Node 24 and start from the repository root.
 
 ```sh
 npm ci --ignore-scripts
 npm ci --prefix console-v2 --ignore-scripts
-npm run build
-npm run frontend:verify
-npm run frontend:build
-npm run command-owner:v2
+npm run dev:v2
 ```
 
-Launch `npm run command-center:v2` and `npm run command-worker:v2` in separate terminals using the same `CHH_STATE_DIR`. Set `CHH_PORT` consistently if the default 4780 is unavailable. Point both processes at a fresh directory for an independent development instance.
+Open `http://localhost:5173` and sign in with the owner token printed on the first launch. Use that same address on later launches to retain your browser session. The launcher starts Vite with frontend hot reload, the API on `127.0.0.1:4781`, and the offline worker. It saves workspace data under `.chh/dev-v2` between runs. Stop with Ctrl+C and rerun after backend changes to rebuild the API and worker. If you lose the token, stop the launcher and run `npm run dev:v2 -- --rotate-owner` to issue a new one and invalidate existing sessions.
+
+Set `CHH_DEV_PORT`, `CHH_PORT`, or `CHH_STATE_DIR` before launching to override the frontend port, API port, or workspace directory. Use a separate state directory for each concurrently running instance.
+
+## Verification
+
+Use Docker Compose for deployment parity and service lifecycle checks.
 
 ```sh
 npm run demo:offline:v2
+npm run frontend:verify
+npm run frontend:build
 npm run test:v2-compose
 npm run test:v2-services
 npm --prefix console-v2 exec -- playwright install chromium
 npm --prefix console-v2 run test:browser
 ```
 
-The full suite `npm test` includes legacy sandbox tests and runs from non-root Linux or WSL2. After building the existing sandbox image with `npm run sandbox:setup`, run `npm run test:docker` to verify its real Docker behavior. No test command needs a project key.
+The full suite `npm test` runs on Windows, Linux, and WSL2. From a non-root Linux or WSL2 shell, build the V1 sandbox image with `npm run sandbox:setup`, then run `npm run test:docker` to verify its real Docker behavior. No test command needs a project key.
 
 ## Application boundaries
 
