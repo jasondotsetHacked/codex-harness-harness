@@ -111,3 +111,21 @@ test("accepted POST with a lost response reconciles the saved turn without repos
     const recorded = await platform.inspectSession(first.sessionId);
     assert.ok(recorded.turns.some((turn) => turn.subagent_id === "sub_1" && turn.status === "completed"));
   });
+
+test("recovers the final answer when the stream ends after commentary", { timeout: 15_000 }, async (t) => {
+  const fixture = await mockAgents(t);
+  const directory = await mkdtemp(join(tmpdir(), "chh-answer-"));
+  const state = new State(directory);
+  t.after(async () => { state.close(); await rm(directory, { recursive: true }); });
+  const platform = new Platform(state, defaultTools(), fixture.api);
+  const agent = platform.createAgent(definition);
+  const notices: Notice[] = [];
+  const result = await platform.createSession(agent.id, "disconnect after commentary",
+    (notice) => notices.push(notice), AbortSignal.timeout(7000));
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(notices.filter((notice) => notice.type === "text" || notice.type === "turn.answer"), [
+    { type: "text", sessionId: result.sessionId, turnId: result.turnId, text: "Checking the available sources." },
+    { type: "turn.answer", sessionId: result.sessionId, turnId: result.turnId, summary: "Research answer from the offline fixture." }
+  ]);
+});

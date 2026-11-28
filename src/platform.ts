@@ -501,7 +501,7 @@ export class Platform {
     let stream = initial;
     let incompleteOutput = reconcileFirst;
     const seen = new Set<string>();
-    let printedAnswer = false;
+    const reportedText = new Set<string>();
     try {
       for (let attempt = 0; attempt < 2 && !signal?.aborted; attempt++) {
         try {
@@ -541,8 +541,8 @@ export class Platform {
               report({ type: eventType, sessionId: id, turnId });
             }
             if (event.type === "agent.session.turn.output_text.done" && turnId && turnId === operation.turnId && !incompleteOutput) {
+              reportedText.add(keyOf(event.item_id, String(event.content_index)));
               report({ type: "text", sessionId: id, turnId, text: safeText(event.text) });
-              printedAnswer = true;
             }
             if (event.type === "agent.session.requires_action" && !signal?.aborted) await this.handleActions(session, report, signal);
             if (resolved(operation.status)) break;
@@ -571,14 +571,14 @@ export class Platform {
       session = await this.reconcile(session);
     }
     const result = this.execution(session);
-    if (result.status === "completed" && result.turnId && !printedAnswer) {
+    if (result.status === "completed" && result.turnId && (incompleteOutput || reportedText.size === 0)) {
       try {
         for await (const item of this.remote().sessions.turns.items.list(result.turnId, {
           session_id: this.requireRemote(session), order: "asc"
         }, { signal })) {
           if (item.type === "message" && item.role === "assistant" && item.phase === "final_answer") {
-            for (const part of item.content) {
-              if (part.type === "output_text") {
+            for (const [index, part] of item.content.entries()) {
+              if (part.type === "output_text" && (!item.id || !reportedText.has(keyOf(item.id, String(index))))) {
                 report({ type: "turn.answer", sessionId: id, turnId: result.turnId, summary: safeText(part.text) });
               }
             }
