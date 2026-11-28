@@ -222,6 +222,10 @@ export class Platform {
     return this.state.list("sessions", agentId);
   }
 
+  hasSession(id: string): boolean {
+    return this.state.get<Session>("sessions", id) !== undefined;
+  }
+
   private getSession(id: string): Session {
     const session = this.state.get<Session>("sessions", id);
     if (!session) throw new Error("Unknown local session ID");
@@ -323,7 +327,6 @@ export class Platform {
     signal?.throwIfAborted();
     const remoteAgent = await this.publish(original);
     signal?.throwIfAborted();
-    binding?.beforeSubmit();
     const session = this.state.write(() => {
       const agent = this.admit(agentId);
       if (agent.revision !== original.revision) throw new Error("Agent configuration changed. Repeat session creation");
@@ -341,6 +344,12 @@ export class Platform {
     report({ type: "session.reserved", sessionId: session.id });
     const config = this.agentConfig(original);
     let stream: EventStream;
+    try {
+      binding?.beforeSubmit();
+    } catch (error) {
+      this.markSubmission(session, "rejected", error);
+      throw error;
+    }
     try {
       stream = await api.sessions.create({
         agent_id: remoteAgent,

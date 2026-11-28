@@ -68,6 +68,37 @@ test("research workflow survives browser close and API restart with approval, co
   expect(errors).toEqual([]);
 });
 
+test("pending approvals can be inspected and decided on later pages", async ({ context, page, platform }) => {
+  const post = (path: string, data: object) => context.request.post(platform.url + "/api/v2" + path, {
+    headers: { authorization: "Bearer " + platform.token, "x-chh-action": "1" }, data
+  });
+  expect((await post("/teams/research", {})).ok()).toBe(true);
+  const conversation = await post("/conversations", { title: "Approval queue" });
+  expect(conversation.ok()).toBe(true);
+  const { id } = await conversation.json();
+  for (let number = 1; number <= 51; number++) {
+    const result = await post("/conversations/" + id + "/messages", {
+      text: "Research objective " + number, requestId: "approval-" + number, requireApproval: true
+    });
+    expect(result.ok()).toBe(true);
+  }
+
+  await signIn(page, platform.url, platform.token);
+  await go(page, "Approvals");
+  await expect(page.getByText("Research objective 1", { exact: true })).toBeVisible();
+  await expect(page.getByText("Page 1 of 2", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Page 2 of 2", { exact: true })).toBeVisible();
+  await expect(page.getByText("Research objective 51", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Inspect request" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Research objective 51", { exact: true }).first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Reject", exact: true }).click();
+  await expect(dialog.getByText("Rejected", { exact: true }).first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Close detail" }).click();
+  await expect(page.getByText("Research objective 1", { exact: true })).toBeVisible();
+});
+
 test("budget blocks admission, workspace stop disables dispatch, PWA caches only its offline shell", async ({ context, page, platform }) => {
   await signIn(page, platform.url, platform.token);
   await page.getByRole("button", { name: "Install research team" }).click();

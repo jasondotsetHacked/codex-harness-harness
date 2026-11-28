@@ -20,7 +20,7 @@ function reportProvider(context: StepContext) {
   };
 }
 
-function outcome(context: StepContext, data: PlatformInspection, basis: Brief): StepResult {
+async function outcome(context: StepContext, data: PlatformInspection, getBasis: () => Brief | Promise<Brief>): Promise<StepResult> {
   const execution = data.executions[0];
   const details = { source: "openai_agents", remoteSessionId: data.session.remoteId, turnId: execution?.turnId,
     usage: data.session.usage, spendFloorCents: data.session.spend?.consumed ?? null };
@@ -49,6 +49,7 @@ function outcome(context: StepContext, data: PlatformInspection, basis: Brief): 
     !answer.limitations.every(item => typeof item === "string" && item.trim().length >= 10 && item.length <= 500)) {
     throw new ConfirmedExecutionFailure("The model brief did not satisfy the result schema");
   }
+  const basis = await getBasis();
   return { output: { evidenceCount: basis.evidence.length, corrected: context.claim.step.handler === "research.correct" },
     artifacts: briefArtifacts({ ...basis, summary: answer.summary, limitations: answer.limitations }),
     // The session API reports spend floored to cents. Retain the reservation until exact usage is available.
@@ -74,9 +75,9 @@ function instruction(context: StepContext, basis: Brief) {
 }
 
 export function liveHandlers(store: Store, api: Api): Record<string, StepHandler> {
-  async function using<T>(operation: (platform: Platform) => Promise<T>) {
+  async function using<T>(operation: (platform: Platform, state: State) => Promise<T>) {
     const state = new State(join(store.stateDirectory, "provider-v2"));
-    try { return await operation(new Platform(state, new ToolRegistry(), api)); }
+    try { return await operation(new Platform(state, new ToolRegistry(), api), state); }
     finally { state.close(); }
   }
 
@@ -89,7 +90,7 @@ export function liveHandlers(store: Store, api: Api): Record<string, StepHandler
         signal.throwIfAborted();
         throw new ConfirmedExecutionFailure(describeError(error), 0);
       }
-      return using(async platform => {
+      return using(async (platform, state) => {
         signal.throwIfAborted();
         const agent = platform.ensureAgent(claim.agent.id, {
           name: claim.agent.name, description: claim.agent.description, role: claim.agent.role, environment: { type: "none" },
@@ -97,34 +98,39 @@ export function liveHandlers(store: Store, api: Api): Record<string, StepHandler
           permissions: [], toolIds: [], knowledgeRefs: [], budgetCents: 1,
           model: { model: claim.agent.model, reasoning: { summary: "concise" } }
         });
-        // Store the local operation binding before issuing writes, so a crash cannot cause a new submission.
-        context.checkpoint(claim.attemptId);
         try {
-          await platform.createSession(agent.id, instruction(context, basis), reportProvider(context), signal,
-            { id: claim.attemptId, beforeSubmit: () => context.checkpoint(claim.attemptId) });
+          await platform.createSession(agent.id, instruction(context, basis), reportProvider(context), signal, {
+            id: claim.attemptId,
+            beforeSubmit() {
+              // Recover with the same evidence and fence the attempt before sending the first turn.
+              state.write(() => state.put("live-evidence", claim.attemptId, basis));
+              context.checkpoint(claim.attemptId);
+            }
+          });
         } catch (error) {
-          if (platform.listSessions(agent.id).some(session => session.id === claim.attemptId) &&
+          if (platform.hasSession(claim.attemptId) &&
             platform.sessionCreationRejected(claim.attemptId)) throw new ConfirmedExecutionFailure(describeError(error), 0);
           throw error;
         }
         signal.throwIfAborted();
-        return outcome(context, await platform.inspectSession(claim.attemptId, true, true), basis);
+        return outcome(context, await platform.inspectSession(claim.attemptId, true, true), () => basis);
       });
     },
     async reconcile(context) {
       const id = context.claim.remoteHandle;
       if (!id) throw new UncertainExecution("Provider operation binding is missing");
-      return using(async platform => {
-        const result = await platform.inspectSession(id, true, true);
-        if (!terminal.has(result.executions[0]?.status ?? "")) throw new UncertainExecution("Known provider session is still active");
-        const basis = await evidence(context);
-        return outcome(context, result, basis);
+      return using(async (platform, state) => {
+        return outcome(context, await platform.inspectSession(id, true, true),
+          () => state.get<Brief>("live-evidence", id) ?? evidence(context));
       });
     },
     async cancel(context) {
       const id = context.claim.remoteHandle;
       if (!id) return false;
       return using(async platform => {
+        if (platform.sessionCreationRejected(id)) {
+          throw new ConfirmedExecutionFailure("No provider turn was submitted", 0);
+        }
         const status = await platform.inspectSession(id, true);
         if (terminal.has(status.executions[0]?.status ?? "")) return true;
         await platform.cancel(id, context.signal);

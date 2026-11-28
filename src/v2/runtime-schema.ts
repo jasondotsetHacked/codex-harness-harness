@@ -61,6 +61,8 @@ export function migrateRuntime(db: DatabaseSync): void {
     ) STRICT;
     CREATE UNIQUE INDEX IF NOT EXISTS v2_start_approval ON v2_work_approvals(workflowId) WHERE taskId IS NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS v2_task_approval ON v2_work_approvals(taskId) WHERE taskId IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS v2_pending_approvals ON v2_work_approvals(workspaceId,createdAt) WHERE status='pending';
+    CREATE INDEX IF NOT EXISTS v2_approval_history ON v2_work_approvals(workspaceId,decidedAt) WHERE status<>'pending';
     CREATE TABLE IF NOT EXISTS v2_worker_heartbeats (
       workerId TEXT PRIMARY KEY, seenAt INTEGER NOT NULL
     ) STRICT;

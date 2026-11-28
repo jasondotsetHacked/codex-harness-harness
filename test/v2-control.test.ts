@@ -81,6 +81,11 @@ test("V2 HTTP enforces authentication, origin, role, artifact isolation and SSE 
   assert.equal((await route("/approvals/" + approval.id, viewerHeader, { decision: "approve" })).statusCode, 403);
   assert.equal((await route("/approvals/" + approval.id, auth, { decision: "approve" })).statusCode, 200);
 
+  assert.equal((await route("/snapshot?approvalPage=-1", auth)).statusCode, 400);
+  const history = await body(await route("/snapshot?approvalPage=99", auth));
+  assert.deepEqual(history.approvalQueue, { page: 0, pageSize: 50, total: 0 });
+  assert.equal(history.approvals[0].status, "approved");
+
   const streamAbort = new AbortController();
   const stream = await route("/events?after=0", { ...auth, "last-event-id": String(snapshot.cursor) }, undefined, "GET", streamAbort.signal);
   assert.equal(stream.statusCode, 200);
@@ -132,9 +137,17 @@ test("V2 live adapter reconciles a lost create through the pinned Agents API wit
   control.decide(owner, runtime.snapshot("local").workApprovals[0].id, true);
   assert.equal(await runtime.runOnce(), true); // Offline planning.
   assert.equal(await runtime.runOnce(), true); // Provider accepted the request and closed the stream before returning its ID.
-  assert.ok(runtime.snapshot("local").attempts.some(attempt => attempt.status === "uncertain"));
+  const interrupted = runtime.snapshot("local").attempts.find(attempt => attempt.status === "uncertain");
+  assert.ok(interrupted);
+  const researcher = store.agent("local", interrupted.agentId);
+  control.updateAgent(owner, researcher.id, { tools: [] });
   runtime = newRuntime();
   now += 5000;
+  assert.equal(await runtime.runOnce(), true);
+  const recovered = runtime.snapshot("local").attempts.find(attempt => attempt.id === interrupted.id);
+  assert.equal(recovered?.status, "completed");
+  assert.equal(recovered?.toolCalls, interrupted.toolCalls);
+  control.updateAgent(owner, researcher.id, { tools: researcher.tools });
   for (let i = 0; i < 16 && await runtime.runOnce(); i++) { /* Recover then run review and correction. */ }
   const view = runtime.snapshot("local");
   assert.equal(view.workflows.find(item => item.id === run.workflowId)?.status, "completed");
@@ -145,6 +158,42 @@ test("V2 live adapter reconciles a lost create through the pinned Agents API wit
   const modelUsage = store.usage("local").filter(item => item.details.source === "openai_agents");
   assert.equal(modelUsage.length, 2);
   assert.ok(modelUsage.every(item => item.actualMicros === null && item.reservedMicros === 10_000));
+});
+
+test("approval pages preserve pending decisions and their scope after the run leaves recent history", t => {
+  const store = storage(t);
+  const owner = store.authenticate("Bearer " + store.owner());
+  const foreign = store.authenticate("Bearer " + store.owner("elsewhere"));
+  const runtime = new WorkRuntime(store, researchHandlers(0));
+  const control = new ControlPlane(store, runtime);
+  control.installResearch(owner);
+  const conversation = control.conversation(owner, "Approval backlog");
+  const text = "Review evidence for an older objective.";
+  const start = (index: number) => control.submit(owner, conversation.id, {
+    text, requestId: "request-" + index, requireApproval: true
+  });
+  const first = start(0);
+  for (let index = 1; index <= 201; index++) {
+    const { workflowId } = start(index);
+    assert.ok(workflowId);
+    const approval = store.db.prepare("SELECT id FROM v2_work_approvals WHERE workflowId=?").get(workflowId);
+    control.decide(owner, String(approval?.id), false);
+  }
+  for (let index = 202; index <= 251; index++) start(index);
+
+  const snapshot = control.snapshot(owner);
+  assert.deepEqual(snapshot.approvalQueue, { page: 0, pageSize: 50, total: 51 });
+  assert.ok(!snapshot.runs.some(run => run.id === first.workflowId));
+  const oldest = snapshot.approvals[0];
+  assert.equal(oldest.workflowId, first.workflowId);
+  assert.equal(oldest.objectiveId, first.objectiveId);
+  assert.equal(oldest.description, text);
+  assert.equal(oldest.definitionVersion, 1);
+  assert.equal(snapshot.approvals.filter(row => row.status === "rejected").length, 200);
+  assert.equal(control.snapshot(owner, 1).approvals.filter(row => row.status === "pending").length, 1);
+  assert.equal(control.snapshot(foreign).approvals.length, 0);
+  control.decide(owner, oldest.id, true);
+  assert.deepEqual(control.snapshot(owner, 1).approvalQueue, { page: 0, pageSize: 50, total: 50 });
 });
 
 test("event retention returns an explicit replay floor and redacts secret-like fields", t => {

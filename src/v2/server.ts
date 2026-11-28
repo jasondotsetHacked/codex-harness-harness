@@ -109,7 +109,9 @@ export function v2Server(control: ControlPlane, publicPort: number, frontend = n
 
       if (method === "GET") {
         if (path === root + "/auth/me") return json(res, 200, { member });
-        if (path === root + "/snapshot") return json(res, 200, control.snapshot(member));
+        if (path === root + "/snapshot") {
+          return json(res, 200, control.snapshot(member, cursor(url.searchParams.get("approvalPage"))));
+        }
         if (path === root + "/events/history") {
           const after = cursor(url.searchParams.get("after"));
           const floor = store.eventFloor(ws);

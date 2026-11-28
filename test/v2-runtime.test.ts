@@ -199,11 +199,11 @@ test("known external work is reconciled without resubmission and unknown work re
     "provider.run": {
       async run({ checkpoint }: StepContext) {
         submits++;
-        if (submits === 1) checkpoint("durable-provider-handle");
+        checkpoint(submits === 1 ? "durable-provider-handle" : "missing-provider-session");
         throw new UncertainExecution("Network lost after submission");
       },
       async reconcile({ claim }: { claim: { remoteHandle?: string } }) {
-        assert.equal(claim.remoteHandle, "durable-provider-handle");
+        if (claim.remoteHandle !== "durable-provider-handle") throw new UncertainExecution("Provider session is unconfirmed");
         recovered++;
         return { output: { validated: true }, usage: { actualMicroUsd: 500 } };
       }
@@ -226,12 +226,63 @@ test("known external work is reconciled without resubmission and unknown work re
   queue.startObjective(workspace, actor, { ...request, idempotencyKey: "missing-handle" });
   queue.decideWorkApproval(workspace, actor, queue.snapshot(workspace).workApprovals[0].id, true);
   await restarted.runOnce();
+  for (let index = 0; index < 3; index++) {
+    now += 1600;
+    assert.equal(await restarted.runOnce(), true);
+  }
   now += 20_000;
   assert.equal(await restarted.runOnce(), false);
   assert.equal(submits, 2);
   assert.equal(recovered, 1);
   assert.equal(queue.requestEmergencyStop(workspace, actor).status, "unresolved");
   assert.ok(store.usage(workspace).some((usage) => usage.status === "unresolved" && usage.reservedMicros === 10_000));
+});
+
+test("an expired live claim before submission releases its reservation, including after upgrade", async (t) => {
+  const { store, reopen } = await seeded(t);
+  let now = 1000;
+  let submissions = 0;
+  const options = { now: () => now, leaseMs: 150, liveHandlers: {
+    "provider.run": {
+      run({ checkpoint }: StepContext) {
+        checkpoint("submitted-once");
+        submissions++;
+        return { usage: { actualMicroUsd: 250 } };
+      }
+    }
+  } };
+  const runtime = new WorkRuntime(store, {}, options);
+  const definition = externalDefinition();
+  runtime.installDefinition(workspace, actor, definition);
+  store.setBudget(workspace, actor, "workspace", workspace, 10_000);
+  const request = { ...objective, workflowKey: definition.key, agentIds: { planner: "planner" }, mode: "live" as const };
+  runtime.startObjective(workspace, actor, request);
+  runtime.decideWorkApproval(workspace, actor, runtime.snapshot(workspace).workApprovals[0].id, true);
+  const lost = runtime.claim()!;
+  assert.equal(lost.remoteHandle, undefined);
+
+  now += 151;
+  const restarted = new WorkRuntime(reopen(), {}, options);
+  assert.equal(restarted.reap(), 1);
+  assert.equal(store.usage(workspace).find(row => row.attemptId === lost.attemptId)?.actualMicros, 0);
+  now += 500;
+  assert.equal(await restarted.runOnce(), true);
+  assert.equal(submissions, 1);
+
+  store.setBudget(workspace, actor, "workspace", workspace, 10_250);
+  runtime.startObjective(workspace, actor, { ...request, idempotencyKey: "legacy" });
+  runtime.decideWorkApproval(workspace, actor, runtime.snapshot(workspace).workApprovals[0].id, true);
+  const legacy = runtime.claim()!;
+  store.tx(() => {
+    store.db.prepare("UPDATE v2_attempts SET status='uncertain',owner=NULL,leaseUntil=NULL WHERE id=?").run(legacy.attemptId);
+    store.db.prepare("UPDATE v2_tasks SET status='uncertain' WHERE id=?").run(legacy.taskId);
+    store.settle(workspace, legacy.attemptId, null);
+  });
+  assert.equal(runtime.requestEmergencyStop(workspace, actor).status, "unresolved");
+  assert.equal(await restarted.runOnce(), false);
+  assert.deepEqual(runtime.status(workspace), { status: "stopped", active: 0, unresolved: 0 });
+  assert.equal(store.usage(workspace).find(row => row.attemptId === legacy.attemptId)?.actualMicros, 0);
+  assert.equal(submissions, 1);
 });
 
 test("cyclic definitions and a reviewer assigned as the researcher are rejected", async (t) => {

@@ -62,7 +62,7 @@ const transitions: Record<TaskStatus, readonly TaskStatus[]> = {
   running: ["completed", "ready", "failed", "cancelled", "uncertain"],
   blocked: ["running", "failed", "cancelled"],
   awaiting_approval: ["ready", "failed", "cancelled", "skipped"],
-  uncertain: ["running"], completed: [], failed: [], cancelled: [], skipped: []
+  uncertain: ["running", "ready", "failed", "cancelled"], completed: [], failed: [], cancelled: [], skipped: []
 };
 type AttemptViewRow = Pick<AttemptRow, "id" | "workspaceId" | "taskId" | "workflowId" | "number" | "agentId" |
   "agentRevision" | "status" | "deadlineAt" | "startedAt" | "updatedAt" | "endedAt" | "remoteHandle" |
@@ -659,13 +659,19 @@ export class WorkRuntime {
   }
 
   reap() {
-    if (!this.db.prepare("SELECT 1 FROM v2_attempts WHERE status='running' AND leaseUntil<=? LIMIT 1").get(this.now())) return 0;
+    // Older workers could leave an attempt uncertain before recording any provider submission.
+    const recoverable = "SELECT * FROM v2_attempts WHERE (status='running' AND leaseUntil<=?) " +
+      "OR (status='uncertain' AND external=1 AND remoteHandle IS NULL)";
+    if (!this.db.prepare(recoverable + " LIMIT 1").get(this.now())) return 0;
     return this.store.tx(() => {
-      const expired = this.db.prepare("SELECT * FROM v2_attempts WHERE status='running' AND leaseUntil<=? ORDER BY leaseUntil LIMIT 64")
+      const expired = this.db.prepare(recoverable + " ORDER BY leaseUntil LIMIT 64")
         .all(this.now()) as unknown as AttemptRow[];
       for (const attempt of expired) {
-        if (attempt.external) this.uncertain(attempt, "Worker lease expired during external work");
-        else this.failed(attempt, "Worker lease expired", 0, attempt.cancelRequestedAt !== null);
+        if (attempt.external && attempt.remoteHandle) this.uncertain(attempt, "Worker lease expired during external work");
+        else {
+          const reason = attempt.external ? "Worker stopped before provider submission" : "Worker lease expired";
+          this.failed(attempt, reason, 0, attempt.cancelRequestedAt !== null);
+        }
       }
       return expired.length;
     });
@@ -753,9 +759,11 @@ export class WorkRuntime {
       } else this.store.tx(() => {
         const attempt = this.owned(claim);
         if (!attempt) return;
-        if (attempt.external && !(error instanceof ConfirmedExecutionFailure)) this.uncertain(attempt, reason);
-        else this.failed(attempt, reason, error instanceof ConfirmedExecutionFailure ? error.actualMicroUsd : 0,
-          attempt.cancelRequestedAt !== null, !attempt.external);
+        const submitted = attempt.external === 1 && attempt.remoteHandle !== null;
+        const confirmed = error instanceof ConfirmedExecutionFailure;
+        if (submitted && !confirmed) this.uncertain(attempt, reason);
+        else this.failed(attempt, reason, confirmed ? error.actualMicroUsd : 0,
+          attempt.cancelRequestedAt !== null, !attempt.external || (!submitted && !confirmed));
       });
     } finally {
       clearTimeout(timeout);
@@ -768,7 +776,7 @@ export class WorkRuntime {
     const snapshot = this.store.tx(() => {
       const attempt = this.owned(claim);
       if (!attempt) return undefined;
-      if (!attempt.external) {
+      if (!attempt.external || !attempt.remoteHandle) {
         this.failed(attempt, reason, 0, attempt.cancelRequestedAt !== null);
         return undefined;
       }
@@ -779,21 +787,22 @@ export class WorkRuntime {
       return attempt;
     });
     if (!snapshot) return;
-    let confirmed = false;
+    let confirmedCost: number | null | undefined;
     if (cancelRemote && !claim.cancelling && snapshot.remoteHandle && handler.cancel) {
       claim.remoteHandle = snapshot.remoteHandle;
       const signal = AbortSignal.timeout(10_000);
       try {
-        confirmed = await this.abortable(signal, () => handler.cancel!(this.context(claim, signal)));
-      } catch {
-        // The cancellation is unresolved until confirmed by a bounded reconciliation.
+        if (await this.abortable(signal, () => handler.cancel!(this.context(claim, signal)))) confirmedCost = null;
+      } catch (error) {
+        if (error instanceof ConfirmedExecutionFailure) confirmedCost = error.actualMicroUsd;
       }
     }
     this.store.tx(() => {
       const attempt = this.owned(claim);
       if (!attempt) return;
-      if (confirmed) this.failed(attempt, "Provider execution is terminal after local cancellation request", null, true);
-      else this.uncertain(attempt, reason);
+      if (confirmedCost !== undefined) {
+        this.failed(attempt, "Provider execution is terminal after local cancellation request", confirmedCost, true);
+      } else this.uncertain(attempt, reason);
     });
   }
 
@@ -908,7 +917,7 @@ export class WorkRuntime {
     }
   }
 
-  snapshot(workspaceId: string) {
+  snapshot(workspaceId: string, approvalPage = 0) {
     this.store.workspace(workspaceId);
     const objectives = (this.db.prepare("SELECT * FROM v2_objectives WHERE workspaceId=? ORDER BY createdAt DESC,rowid DESC LIMIT 200")
       .all(workspaceId) as unknown as ObjectiveRow[]).map((row) => ({ ...row, acceptanceCriteria: parse<string[]>(row.acceptanceCriteria) }));
@@ -931,23 +940,43 @@ export class WorkRuntime {
     const attempts = (this.db.prepare(`
       SELECT id,workspaceId,taskId,workflowId,number,agentId,agentRevision,status,deadlineAt,startedAt,updatedAt,endedAt,
         remoteHandle,cancelRequestedAt,error,toolCalls,reconciliationCount,output,artifactIds,json_extract(agentConfig,'$.model') AS model
-      FROM v2_attempts WHERE workspaceId=? ORDER BY startedAt DESC,rowid DESC LIMIT 500
+      FROM v2_attempts WHERE workspaceId=? ORDER BY status='uncertain' DESC,startedAt DESC,rowid DESC LIMIT 500
     `).all(workspaceId) as unknown as AttemptViewRow[]).map((row) => ({
       ...row, output: parse<Record<string, unknown>>(row.output), artifactIds: parse<string[]>(row.artifactIds)
     }));
-    const workApprovals = (this.db.prepare(`
-      SELECT * FROM v2_work_approvals WHERE workspaceId=? ORDER BY createdAt DESC,rowid DESC LIMIT 200
-    `).all(workspaceId) as unknown as ApprovalRow[]).map((approval) => {
-      const workflow = workflows.find((row) => row.id === approval.workflowId);
-      const objective = workflow ? objectives.find((row) => row.id === workflow.objectiveId) : undefined;
-      const task = approval.taskId ? tasks.find((row) => row.id === approval.taskId) : undefined;
-      const maximumReservation = workflow?.definition.steps.filter((step) => !task || step.id === task.stepId)
+    const pageSize = 50;
+    const total = Number(this.db.prepare("SELECT count(*) AS total FROM v2_work_approvals WHERE workspaceId=? AND status='pending'")
+      .get(workspaceId)?.total);
+    const page = Math.min(approvalPage, Math.max(0, Math.ceil(total / pageSize) - 1));
+    // Resolve approval details directly, including runs that have aged out of the snapshot.
+    const approvalRows = this.db.prepare(`
+      WITH pending AS (
+        SELECT id FROM v2_work_approvals WHERE workspaceId=? AND status='pending'
+        ORDER BY createdAt,rowid LIMIT ? OFFSET ?
+      ), history AS (
+        SELECT id FROM v2_work_approvals WHERE workspaceId=? AND status<>'pending'
+        ORDER BY decidedAt DESC,rowid DESC LIMIT 200
+      )
+      SELECT a.*, w.objectiveId, w.mode, w.definitionVersion, w.definition,
+        o.title AS objectiveTitle, o.description, t.title AS taskTitle, t.stepId
+      FROM (SELECT id FROM pending UNION ALL SELECT id FROM history) selected
+      JOIN v2_work_approvals a ON a.id=selected.id
+      JOIN v2_workflow_runs w ON w.id=a.workflowId AND w.workspaceId=a.workspaceId
+      JOIN v2_objectives o ON o.id=w.objectiveId AND o.workspaceId=a.workspaceId
+      LEFT JOIN v2_tasks t ON t.id=a.taskId AND t.workspaceId=a.workspaceId
+      ORDER BY a.status='pending' DESC,
+        CASE WHEN a.status='pending' THEN a.createdAt ELSE -a.decidedAt END,
+        CASE WHEN a.status='pending' THEN a.rowid ELSE -a.rowid END
+    `).all(workspaceId, pageSize, page * pageSize, workspaceId) as unknown as (ApprovalRow & {
+      definition: string; objectiveId: string; mode: ExecutionMode; definitionVersion: number; objectiveTitle: string;
+      description: string; taskTitle: string | null; stepId: string | null;
+    })[];
+    const workApprovals = approvalRows.map(({ definition, objectiveTitle, taskTitle, stepId, ...approval }) => {
+      const maximumReservation = parse<WorkflowDefinition>(definition).steps.filter((step) => !stepId || step.id === stepId)
         .reduce((total, step) => total + (step.reserveMicroUsd ?? 1000) * (step.maxAttempts ?? 2), 0);
-      return { ...approval, action: task ? "execute_workflow_step" : "start_workflow",
-        target: task?.title ?? objective?.title ?? approval.workflowId, objectiveId: workflow?.objectiveId,
-        mode: workflow?.mode, definitionVersion: workflow?.definitionVersion, description: objective?.description,
+      return { ...approval, action: stepId ? "execute_workflow_step" : "start_workflow", target: taskTitle ?? objectiveTitle,
         maximumReservationMicroUsd: maximumReservation };
     });
-    return { objectives, workflows, workflowDefinitions, tasks, attempts, workApprovals };
+    return { objectives, workflows, workflowDefinitions, tasks, attempts, workApprovals, approvalQueue: { page, pageSize, total } };
   }
 }

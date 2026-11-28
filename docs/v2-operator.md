@@ -23,7 +23,7 @@ Use `CHH_PUBLIC_PORT` to choose a different loopback port. Use a Compose project
 ## Reproduce the offline reference workflow
 
 1. Sign in as the owner. In **Conversations** install the research team. Inspect the three identities under **Organization**.
-2. Submit an objective through the conversation. Select the approval option to exercise the approval gate. In **Approvals**, inspect the exact objective, workflow version, and execution mode, then approve it.
+2. Submit an objective through the conversation. Select the approval option to exercise the approval gate. In **Approvals**, inspect the exact objective, workflow version, and execution mode, then approve it. Pending decisions are listed oldest first, with paging for longer queues.
 3. Open **Workflows** or **Mission Control**. Follow planning, collection, first review rejection, correction and final review acceptance. The planner creates bounded structured tasks. The reviewer reads the persisted draft, identifies missing comparison evidence, and validates the corrected draft.
 4. Close the browser after approving and revisit the URL. SQLite owns the workflow state, so progress continues. The browser reconnects to events and requests a fresh snapshot.
 5. Inspect the final Markdown and JSON deliverables, associated attempts, agent revisions, and usage. Offline fixture work carves out small admission reservations and records zero provider cost.

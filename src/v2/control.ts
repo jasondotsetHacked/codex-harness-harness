@@ -369,10 +369,10 @@ export class ControlPlane {
     });
   }
 
-  snapshot(member: Member) {
+  snapshot(member: Member, approvalPage = 0) {
     const ws = member.workspaceId;
     return this.store.read(() => {
-      const work = this.runtime.snapshot(ws);
+      const work = this.runtime.snapshot(ws, approvalPage);
       const events = this.store.events(ws, { limit: 60 });
       const conversations = this.store.list<Conversation>(ws, "conversation", 500)
         .filter(item => member.role === "owner" || item.actorId === member.id);
@@ -386,7 +386,7 @@ export class ControlPlane {
         archetypes: this.store.list<Archetype>(ws, "archetype"),
         conversations, messages,
         objectives: work.objectives, workflows: work.workflowDefinitions, runs: work.workflows, tasks: work.tasks,
-        attempts: work.attempts, approvals: work.workApprovals,
+        attempts: work.attempts, approvals: work.workApprovals, approvalQueue: work.approvalQueue,
         artifacts: this.store.artifacts(ws), budgets: this.store.budgets(ws), usage: this.store.usage(ws),
         knowledge: this.store.list<Knowledge>(ws, "knowledge"),
         schedules: this.scheduler.list(ws),

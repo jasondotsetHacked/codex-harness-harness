@@ -34,7 +34,7 @@ The full suite `npm test` includes legacy sandbox tests and runs from non-root L
 
 ## HTTP interface
 
-Use `/api/v2`. Send `Content-Type: application/json` and `X-CHH-Action: 1` with mutations. Authenticate with the browser session or `Authorization: Bearer <workspace-token>`. The browser fetches `GET /snapshot`, then opens `GET /events?after=<cursor>`. An expired cursor returns a stream reset that requires fetching a fresh snapshot. `GET /events/history` accepts `after`, `type`, and a bounded `limit`.
+Use `/api/v2`. Send `Content-Type: application/json` and `X-CHH-Action: 1` with mutations. Authenticate with the browser session or `Authorization: Bearer <workspace-token>`. The browser fetches `GET /snapshot`, then opens `GET /events?after=<cursor>`. An expired cursor returns a stream reset that requires fetching a fresh snapshot. Use the zero-based `approvalPage` snapshot parameter to page pending approvals from oldest to newest. The `approvalQueue` field gives the current page, page size, and total pending count. The `approvals` field includes that page and up to 200 recent decisions. `GET /events/history` accepts `after`, `type`, and a bounded `limit`.
 
 | Operation | Route |
 | --- | --- |
@@ -60,4 +60,4 @@ For work creation, keep the same request ID and body when retrying. The server r
 
 ## Add an execution handler
 
-Register a trusted StepHandler under a fixed identifier in the worker. Validate structured output and publish files through the attempt result. Check supported input sizes, cancellation, lease-loss, and timeout behavior. When an operation can have external side effects, checkpoint a durable identifier before submitting. Reconcile the same operation after transport failures. Never add a fallback that retries an unknown submission. Gate each tool call via the step context and keep tool permissions bound to the current identity and step. Deploy and test handlers alongside their registered definitions.
+Register a trusted StepHandler under a fixed identifier in the worker. Validate structured output and publish files through the attempt result. Check supported input sizes, cancellation, lease-loss, and timeout behavior. For paid or otherwise consequential external operations, persist the local operation record and checkpoint its identifier under the current lease immediately before submitting. A claim with no checkpoint is eligible for a bounded retry. Once checkpointed, reconcile the same operation after transport failures. Never add a fallback that retries an unknown submission. Gate each tool call via the step context and keep tool permissions bound to the current identity and step. Deploy and test handlers alongside their registered definitions.

@@ -41,6 +41,7 @@ export interface Snapshot {
   tasks: Row[];
   attempts: Row[];
   approvals: Row[];
+  approvalQueue: { page: number; pageSize: number; total: number };
   artifacts: Row[];
   conversations: Row[];
   messages: Row[];

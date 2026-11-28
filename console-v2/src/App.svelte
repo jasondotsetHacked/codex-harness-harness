@@ -48,6 +48,7 @@
   let fault = $state(false);
   let connection = $state<"connecting" | "connected" | "offline" | "disconnected">("connecting");
   let busy = $state(false);
+  let approvalPaging = $state(false);
   let page = $state<Page>("overview");
   let mobileNav = $state(false);
   let saved = $state<Preferences>({ theme: "dark", collapsed: false });
@@ -217,6 +218,7 @@
     if (inspector?.open) inspector?.close();
     if (stopDialog?.open) stopDialog?.close();
     snapshot = undefined;
+    approvalPaging = false;
     events = [];
     selected = undefined;
     text = "";
@@ -241,10 +243,11 @@
     saved = { theme: "dark", collapsed: false };
   }
 
-  function refresh() {
+  function refresh(approvalPage = snapshot?.approvalQueue.page ?? 0) {
     if (inflight) return inflight;
     const epoch = authEpoch;
-    const request = api<Snapshot>("/snapshot").then((data) => {
+    const path = approvalPage ? "/snapshot?approvalPage=" + approvalPage : "/snapshot";
+    const request = api<Snapshot>(path).then((data) => {
       if (epoch !== authEpoch) return false;
       applySnapshot(data);
       return true;
@@ -264,6 +267,17 @@
     });
     inflight = request;
     return request;
+  }
+
+  async function changeApprovalPage(next: number) {
+    const epoch = authEpoch;
+    approvalPaging = true;
+    try {
+      await inflight;
+      if (epoch === authEpoch) await refresh(next);
+    } finally {
+      if (epoch === authEpoch) approvalPaging = false;
+    }
   }
 
   function queueRefresh(delay = 120) {
@@ -616,7 +630,7 @@
           {#each navigation as item (item.id)}
             <button class="nav-item" class:selected={page === item.id} aria-current={page === item.id ? "page" : undefined} aria-label={item.label} title={item.label} onclick={() => navigate(item.id)}>
               <item.icon size={17} aria-hidden="true" /><span>{item.label}</span>
-              {#if item.id === "approvals" && pendingApprovals.length}<small class="nav-count">{pendingApprovals.length}</small>{/if}
+              {#if item.id === "approvals" && snapshot.approvalQueue.total}<small class="nav-count">{snapshot.approvalQueue.total}</small>{/if}
             </button>
           {/each}
         </nav>
@@ -702,7 +716,7 @@
           <div class="metrics">
             <div class="metric"><span><Bot size={16} aria-hidden="true" />Agents</span><strong>{activeAgents.length}</strong><small>{activeAgentIds.size} executing · {activeAgents.filter((agent) => !activeAgentIds.has(agent.id)).length} idle</small></div>
             <div class="metric"><span><Workflow size={16} aria-hidden="true" />Active workflows</span><strong>{currentRuns.length}</strong><small>{runningTasks.length} running · {blockedTasks.length} blocked tasks</small></div>
-            <button class="metric metric-link" onclick={() => navigate("approvals")}><span><ClipboardCheck size={16} aria-hidden="true" />Pending approvals<ArrowUpRight size={13} aria-hidden="true" /></span><strong>{pendingApprovals.length}</strong><small>Awaiting a decision</small></button>
+            <button class="metric metric-link" onclick={() => navigate("approvals")}><span><ClipboardCheck size={16} aria-hidden="true" />Pending approvals<ArrowUpRight size={13} aria-hidden="true" /></span><strong>{snapshot.approvalQueue.total}</strong><small>Awaiting a decision</small></button>
             <div class="metric"><span><CircleDollarSign size={16} aria-hidden="true" />Confirmed spending</span><strong class:unavailable={spend === undefined}>{currency(spend)}</strong><small>{limit === undefined ? "No recorded workspace limit" : currency(limit) + " workspace limit"}</small>{#if limit !== undefined && limit > 0 && spend !== undefined}<progress aria-label="Workspace budget committed" max={limit} value={Math.min((spend ?? 0) + (reserved ?? 0), limit)}></progress>{/if}</div>
           </div>
 
@@ -880,16 +894,25 @@
           </section>
 
         {:else if page === "approvals"}
+          {@const queue = snapshot.approvalQueue}
+          {@const pages = Math.ceil(queue.total / queue.pageSize)}
           <section class="panel">
             {@render panelHeader("Pending decisions")}
             {#each pendingApprovals as item (item.id)}
               <div class="approval-row">
-                <div><strong>{label(item, words(read(item, "action", "type") || "Workflow approval"))}</strong><small>{read(item, "purpose", "reason") || "Review the proposed operation and its scope."}</small></div>
+                <div><strong>{read(item, "target") || words(read(item, "action", "type") || "Workflow approval")}</strong><small>{read(item, "purpose", "reason") || "Review the proposed operation and its scope."}</small></div>
                 <button class="button" onclick={() => inspect("approval", item)}>Inspect request<ArrowUpRight size={14} aria-hidden="true" /></button>
               </div>
             {:else}
               <div class="empty"><ClipboardCheck size={24} aria-hidden="true" /><p>No pending approvals.</p></div>
             {/each}
+            {#if pages > 1}
+              <div class="approval-row" aria-label="Pending approval pages">
+                <p>Page {queue.page + 1} of {pages}</p>
+                <button class="button" onclick={() => changeApprovalPage(queue.page - 1)} disabled={approvalPaging || !available || queue.page === 0}>Previous</button>
+                <button class="button" onclick={() => changeApprovalPage(queue.page + 1)} disabled={approvalPaging || !available || queue.page + 1 === pages}>Next</button>
+              </div>
+            {/if}
           </section>
           <section class="panel">
             {@render panelHeader("Decision history")}
