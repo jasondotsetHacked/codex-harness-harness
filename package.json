@@ -15,7 +15,9 @@
     "chh": "npm run build && node dist/src/cli.js",
     "test:docker": "npm run build && node --test dist/test/docker.integration.js",
     "demo:offline": "npm run build && node --test --test-name-pattern=research dist/test/platform.test.js",
-    "demo:live": "npm run build && node dist/src/live-demo.js"
+    "demo:live": "npm run build && node dist/src/live-demo.js",
+    "command-center": "npm run build && node dist/src/command-server.js",
+    "test:command-compose": "npm run build && node --test dist/test/command-compose.integration.js"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

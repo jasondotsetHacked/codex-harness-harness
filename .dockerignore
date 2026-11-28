@@ -1,3 +1,13 @@
 *
 !images/
 !images/codex.Dockerfile
+!images/command-center.Dockerfile
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+!src/*.ts
+!console/
+!console/index.html
+!console/command.css
+!console/command.js

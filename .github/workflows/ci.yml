@@ -18,3 +18,4 @@ jobs:
       - run: npm test
       - run: npm run sandbox:setup
       - run: npm run test:docker
+      - run: npm run test:command-compose

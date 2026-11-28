@@ -2,6 +2,10 @@
 
 CHH is a local-first control plane for persistent AI agents. The managed [OpenAI Agents API](https://developers.openai.com/api/docs/guides/agents-api/overview) runs the agent and keeps its session context. CHH manages agent identity, tool permissions, execution records, and local operating controls. Research, software development, analysis, and business workloads can share the same platform.
 
+## Docker Command Center
+
+Open a browser workspace with orchestrator chat, agent and session inspection, human approvals, and role, tool, and shared source grants. Docker Compose gives each workspace independent state and an offline tool worker. See the [Command Center guide](docs/command-center.md) for setup, a walkthrough, and the isolation boundaries.
+
 ## Setup
 
 Use Node.js 22.16 or later. On Windows, run from a non-root WSL2 shell and put the checkout on the Linux filesystem. Enable Docker Desktop's WSL integration for sandbox commands. The environment-free agent runtime and offline API tests need no Docker engine.

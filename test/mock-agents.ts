@@ -28,7 +28,7 @@ async function body(request: IncomingMessage) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-export async function mockAgents(t: TestContext) {
+export async function mockAgents(t: TestContext, toolFor?: (text: string) => Pick<Call, "name" | "arguments"> | undefined) {
   const sessions = new Map<string, Session>();
   const agents = new Map<string, Record<string, unknown>>();
   const posted: { path: string; key?: string; type?: string; payload?: unknown }[] = [];
@@ -80,13 +80,14 @@ export async function mockAgents(t: TestContext) {
       finish(session, "failed");
       return;
     }
-    if (text === "research" || text === "unauthorized" || text === "invalid arguments") {
+    const custom = toolFor?.(text);
+    if (custom || text === "research" || text === "unauthorized" || text === "invalid arguments") {
       session.status = "requires_action";
       turn.status = "waiting";
       session.required_actions = [{
         type: "function_call", turn_id: turn.id, call_id: turn.id + "_call",
-        name: text === "unauthorized" ? "unassigned_tool" : "lookup_reference",
-        arguments: text === "invalid arguments" ? { topic: "invalid" } : { topic: "provenance" }
+        ...(custom ?? { name: text === "unauthorized" ? "unassigned_tool" : "lookup_reference",
+        arguments: text === "invalid arguments" ? { topic: "invalid" } : { topic: "provenance" } })
       }];
       notify(session, "agent.session.requires_action", { session: snapshot(session) });
       notify(session, "agent.session.requires_action", { session: snapshot(session) });

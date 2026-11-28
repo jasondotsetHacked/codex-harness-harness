@@ -104,14 +104,14 @@ function inputText(value: string): string {
 
 function checkForCredentials(value: string): void {
   if (process.env.OPENAI_API_KEY && value.includes(process.env.OPENAI_API_KEY) ||
-      /sk-(?:proj-)?[A-Za-z0-9_-]{12,}/.test(value)) {
+      /(?:sk-(?:proj-)?[A-Za-z0-9_-]{12,}|chh_[A-Za-z0-9_-]{43})/.test(value)) {
     throw new Error("Remove API credentials from operator input");
   }
 }
 
 export function safeText(text: string, key = process.env.OPENAI_API_KEY): string {
   return (key ? text.replaceAll(key, "[redacted]") : text)
-    .replace(/sk-(?:proj-)?[A-Za-z0-9_-]{12,}/g, "[redacted]")
+    .replace(/(?:sk-(?:proj-)?[A-Za-z0-9_-]{12,}|chh_[A-Za-z0-9_-]{43})/g, "[redacted]")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 }
 
