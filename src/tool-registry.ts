@@ -15,7 +15,7 @@ export interface ToolDefinition {
   input: AnySchemaObject;
   permissions: readonly string[];
   timeoutMs: number;
-  sideEffect: "read_only" | "write";
+  sideEffect: "read_only" | "proposal" | "write";
   execute(input: unknown, context: ToolContext): unknown | Promise<unknown>;
 }
 
@@ -47,7 +47,7 @@ export class ToolRegistry {
   offered(ids: readonly string[]) {
     return ids.map((id) => {
       const tool = this.tools.get(id)?.definition;
-      if (!tool || tool.sideEffect !== "read_only") throw new Error("Unknown or unsupported tool: " + id);
+      if (!tool || tool.sideEffect === "write") throw new Error("Unknown or unsupported tool: " + id);
       return { type: "function" as const, name: id, description: tool.description, parameters: tool.input };
     });
   }
@@ -55,7 +55,7 @@ export class ToolRegistry {
   async invoke(id: string, input: unknown, assigned: readonly string[], permissions: readonly string[],
     context: Omit<ToolContext, "signal">): Promise<ToolResult> {
     const tool = this.tools.get(id);
-    if (!tool || tool.definition.sideEffect !== "read_only" || !assigned.includes(id) ||
+    if (!tool || tool.definition.sideEffect === "write" || !assigned.includes(id) ||
       !tool.definition.permissions.every((permission) => permissions.includes(permission))) {
       return { success: false, error: "Tool access denied" };
     }

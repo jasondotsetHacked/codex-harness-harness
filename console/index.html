@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>CHH Command Center</title>
+  <link rel="stylesheet" href="/command.css">
+  <script type="module" src="/command.js"></script>
+</head>
+<body>
+  <main id="login" class="login">
+    <div class="mark" aria-hidden="true">CH</div>
+    <p class="eyebrow">CODEX HARNESS HARNESS</p>
+    <h1>Command Center</h1>
+    <form id="login-form">
+      <label for="token">Workspace access token</label>
+      <input id="token" type="password" required autocomplete="off" placeholder="chh_…">
+      <button class="primary">Open workspace</button>
+    </form>
+    <p id="login-status" role="alert"></p>
+  </main>
+  <div id="app" class="layout" hidden>
+    <aside>
+      <div class="brand"><div class="mark" aria-hidden="true">CH</div><div><strong>Command Center</strong><small>LOCAL AGENT PLATFORM</small></div></div>
+      <nav aria-label="Workspace">
+        <button data-page="chat" aria-current="page">Orchestrator</button>
+        <button data-page="approvals">Approvals <span id="pending-count" class="count"></span></button>
+        <button data-page="agents">Agents and sessions</button>
+        <button data-page="access">Access and policy</button>
+      </nav>
+      <div class="identity"><span id="identity"></span><small id="role"></small><button id="logout">Sign out</button></div>
+    </aside>
+    <main class="workspace">
+      <header>
+        <div><p class="eyebrow">WORKSPACE <span id="workspace-id"></span></p><h1 id="page-title">Orchestrator</h1></div>
+        <div class="header-actions"><span id="workspace-status" class="pill"></span><button id="refresh">Refresh</button><button id="pause" class="warn"></button></div>
+      </header>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <section id="chat" aria-label="Orchestrator chat">
+        <article class="panel conversation">
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <form id="chat-form" class="composer">
+            <label for="message">Message the orchestrator</label>
+            <textarea id="message" rows="3" maxlength="8000" required placeholder="Create a research agent that summarizes supplied sources…"></textarea>
+            <div class="form-actions"><small id="chat-status"></small><button class="primary">Send message</button></div>
+          </form>
+        </article>
+      </section>
+      <section id="approvals" aria-label="Approval inbox" hidden><div id="requests" class="cards"></div></section>
+      <section id="agents" aria-label="Agents and sessions" hidden>
+        <div class="panel"><h2>Agents</h2><div id="agent-list" class="rows"></div></div>
+        <div class="panel"><h2>Sessions</h2><div id="session-list" class="rows"></div></div>
+        <div id="session-detail" class="panel" hidden></div>
+      </section>
+      <section id="access" aria-label="Access and policy" hidden><div id="access-panels" class="cards"></div></section>
+    </main>
+  </div>
+</body>
+</html>
