@@ -21,3 +21,25 @@ export class DockerCli implements DockerRunner {
     return stdout.trim();
   }
 }
+
+export interface ContainerInspection {
+  Id: string;
+  Name: string;
+  Config: { Labels?: Record<string, string> | null };
+  HostConfig: { Mounts?: { Type: string; Source: string; Target: string }[] | null };
+  Mounts?: { Type: string; Source: string; Destination: string; RW: boolean }[];
+  State: { Status: string };
+}
+
+export async function inspectContainer(docker: DockerRunner, target: string): Promise<ContainerInspection | undefined> {
+  try {
+    const value = JSON.parse(await docker.run(["container", "inspect", "--format", "{{json .}}", target])) as ContainerInspection;
+    if (!value?.Id || !value.Config || !value.HostConfig || !value.State) throw new Error("Invalid Docker inspection response");
+    return value;
+  } catch (error) {
+    if (error instanceof Error && /(?:^|\n)Error(?: response from daemon)?: No such (?:container|object): [^\r\n]+/i.test(error.message)) {
+      return undefined;
+    }
+    throw error;
+  }
+}

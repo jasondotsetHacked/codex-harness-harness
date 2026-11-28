@@ -4,22 +4,8 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSandboxConfig, type SandboxConfig } from "../src/config.js";
-import type { DockerRunner } from "../src/docker.js";
+import { FakeDocker } from "./fake-docker.js";
 import { SandboxManager } from "../src/sandbox-manager.js";
-
-class FakeDocker implements DockerRunner {
-  calls: string[][] = [];
-  failStart = false;
-  createOutput = "a".repeat(64);
-  async run(args: readonly string[]): Promise<string> {
-    this.calls.push([...args]);
-    if (args[0] === "create") return this.createOutput;
-    if (args[0] === "start" && this.failStart) throw new Error("start failed");
-    if (args[0] === "inspect") return "running";
-    if (args[0] === "exec") return "v22.0.0";
-    return "";
-  }
-}
 
 async function fixture(): Promise<{ config: SandboxConfig; cleanup: () => Promise<void> }> {
   const directory = await mkdtemp(join(tmpdir(), "chh-test-"));
@@ -90,8 +76,11 @@ test("invalid Docker ID rolls back using the generated container name", async (t
   const create = docker.calls[0];
   const name = create[create.indexOf("--name") + 1];
   assert.match(name, /^chh-/);
-  assert.deepEqual(docker.calls.slice(1), [["rm", "-f", name]]);
-  assert.deepEqual(await readdir(config.workspaceRoot), []);
+  assert.deepEqual(docker.calls.slice(1), [
+    ["container", "inspect", "--format", "{{json .}}", name], ["rm", "-f", "a".repeat(64)]
+  ]);
+  assert.deepEqual(await readdir(config.workspaceRoot), [".chh-ownership"]);
+  assert.deepEqual(await readdir(join(config.workspaceRoot, ".chh-ownership")), []);
 });
 
 test("configuration rejects unrestricted networking", async (t) => {
