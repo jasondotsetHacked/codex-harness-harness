@@ -1,30 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SandboxConfig } from "../src/config.js";
-import type { DockerRunner } from "../src/docker.js";
+import { FakeDocker } from "./fake-docker.js";
 import { SandboxManager } from "../src/sandbox-manager.js";
 import { SessionSandboxRegistry } from "../src/session-registry.js";
-
-class FakeDocker implements DockerRunner {
-  calls: string[][] = [];
-  running = false;
-  removeFails = false;
-  async run(args: readonly string[]): Promise<string> {
-    this.calls.push([...args]);
-    if (args[0] === "ps") return this.running ? "a".repeat(64) : "";
-    if (args[0] === "create") return "a".repeat(64);
-    if (args[0] === "start") { this.running = true; return ""; }
-    if (args[0] === "inspect") return this.running ? "running" : "exited";
-    if (args[0] === "rm") {
-      if (this.removeFails) throw new Error("Docker removal failed");
-      this.running = false;
-    }
-    return "";
-  }
-}
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "chh-registry-"));
@@ -67,7 +49,7 @@ test("rejects a different session claiming an existing environment", async (t) =
 test("does not duplicate an environment when Docker health is unknown", async (t) => {
   const f = await fixture(); t.after(f.cleanup);
   await f.registry.acquire("coder", binding);
-  f.docker.running = false;
+  f.docker.status = "exited";
   await assert.rejects(f.registry.acquire("coder", binding), /not healthy/);
   assert.equal(f.docker.calls.filter(x => x[0] === "create").length, 1);
 });
@@ -80,4 +62,34 @@ test("preserves workspace and registry when container removal fails", async (t) 
   await assert.rejects(f.registry.release(binding.environmentId), /Docker removal failed/);
   assert.equal(await readFile(join(sandbox.workspace, "important.txt"), "utf8"), "keep");
   assert.equal((await f.registry.list()).length, 1);
+});
+
+
+test("reconcile reports orphaned work, missing resources and locks without deleting them", async (t) => {
+  const f = await fixture(); t.after(f.cleanup);
+  const sandbox = await f.registry.acquire("coder", binding);
+  const registryDir = join(f.root, "sandboxes", ".chh-state");
+  const lock = join(registryDir, "1".repeat(64) + ".lock");
+  await mkdir(lock);
+  const unknown = join(f.root, "sandboxes", "chh-untracked");
+  await mkdir(unknown);
+  f.docker.status = "missing";
+  const report = await f.registry.reconcile();
+  assert.deepEqual(report.untrackedWorkspaces, ["chh-untracked"]);
+  assert.equal(report.records[0].containerStatus, "missing");
+  assert.equal(report.locks[0].status, "unknown");
+  assert.equal((await stat(lock)).isDirectory(), true);
+  await assert.rejects(f.registry.release(binding.environmentId), /missing.*preserved/);
+  assert.equal((await stat(sandbox.workspace)).isDirectory(), true);
+  assert.ok(await f.registry.get(binding.environmentId));
+});
+
+test("reconcile identifies an unregistered container using its own launch marker", async (t) => {
+  const f = await fixture(); t.after(f.cleanup);
+  const orphan = await f.manager.create("coder", { session: binding });
+  const report = await f.registry.reconcile();
+  assert.deepEqual(report.orphanContainers, [{ id: orphan.id, status: "running", markerVerified: true }]);
+  assert.equal(report.unregisteredLaunches[0].launch, orphan.launch);
+  assert.equal(f.docker.status, "running");
+  await f.manager.destroy(orphan, binding);
 });
